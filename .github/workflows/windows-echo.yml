@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - 'dsp/**'
+      - 'tests/**'
+      - '*.py'
+      - '*.bat'
+      - 'effect_catalog.json'
       - '.github/workflows/windows-echo.yml'
   workflow_dispatch:
 permissions:

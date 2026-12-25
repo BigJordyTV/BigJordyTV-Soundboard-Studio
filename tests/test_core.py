@@ -30,9 +30,9 @@ class CoreTests(unittest.TestCase):
             root=Path(td); a=root/"Åudio.wav"; a.touch()
             b=root/"ignore.txt"; b.touch()
             tracks=c.add_paths([], [a,b,a,root/"missing.mp3"])
-            self.assertEqual(tracks,[str(a),str(a)])
+            self.assertEqual(tracks,[str(a.resolve()),str(a.resolve())])
             path=root/"queue.m3u8"; c.save_queue(path,tracks)
-            self.assertEqual(path.read_text(encoding="utf-8").splitlines(),["#EXTM3U",str(a),str(a)])
+            self.assertEqual(path.read_text(encoding="utf-8").splitlines(),["#EXTM3U",str(a.resolve()),str(a.resolve())])
     def test_settings(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"preferences.json"
