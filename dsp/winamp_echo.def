@@ -1,0 +1,3 @@
+LIBRARY dsp_jordy_echo
+EXPORTS
+    winampDSPGetHeader2

@@ -14,7 +14,7 @@ import time
 import uuid
 import wave
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif", ".mp2"}
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BigJordyTV Soundboard Studio"
 RECORDINGS = APP_DIR / "Recordings"

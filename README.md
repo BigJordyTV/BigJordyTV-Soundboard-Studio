@@ -1,4 +1,4 @@
-# BigJordyTV Soundboard Studio — version 1.0.0
+# BigJordyTV Soundboard Studio — version 1.1.0
 
 A Windows desktop audio-only studio designed for keyboard control with native
 wxWidgets controls, with JAWS as the primary screen reader and NVDA as an
@@ -17,7 +17,7 @@ additional target. It uses the installed Winamp desktop player for playback.
 6. Optional: install FFmpeg for MP3/FLAC export, either on your PATH or
    place ffmpeg.exe beside soundboard.py. WAV export works without FFmpeg.
 7. Optional: Build Windows EXE.bat builds a folder-based executable locally.
-   The first release is a source-based Windows package, not a prebuilt EXE.
+   The source ZIP is a Python-based Windows package, not a prebuilt EXE.
 
 ## Audio playback
 
@@ -52,6 +52,56 @@ additional target. It uses the installed Winamp desktop player for playback.
 - Playback position is a separate 0–100 percent slider. Home seeks to start;
   End seeks to the end (may start the next item). Back/forward buttons seek
   ten seconds. Seeking depends on the format and Winamp's reported duration.
+
+## Live echo (new in 1.1.0)
+
+- F8 or Enable live echo toggles between the live effect and exact bypass.
+- Strength 0–100%, delay 50–1,000 ms, and feedback 0–80% can be changed during playback.
+- The effect processes Winamp's 16-bit PCM and is included in recordings of
+  that endpoint. It does not affect JAWS. Other PCM formats bypass the DSP.
+- Close Winamp. Run Install Echo Plug-in.bat. If no compiled DLL is present,
+  run Build Echo Plug-in.bat x86 (classic Winamp) or x64 (64-bit Winamp)
+  with Visual Studio C++ Build Tools installed, then run the installer.
+- The installer detects the installed Winamp executable architecture.
+- Open Winamp; Control+P, Plug-ins > DSP/Effect, select BigJordyTV Live Echo.
+  If the plugin was not selected, the studio explicitly reports that status.
+- Winamp normally allows only one DSP/Effect plug-in active at a time. A
+  separate broadcasting DSP may conflict. Windows endpoint recording does
+  not require a separate broadcasting DSP.
+- The portable echo engine passed an impulse, channel isolation, feedback,
+  bypass, format rejection and settings test. Loading/installing its DLL
+  and JAWS operation must be tested on Windows.
+
+## Sound effects library (new in 1.1.0)
+
+- Press Control+L for the modeless searchable library. Filter by category
+  and search by name, select an effect and press Enter or Play selected cue.
+- There are **601 catalog entries**, 598 unique-hash, openly licensed CC0
+  effects and 3 original generated effect cues included in the source.
+  Crowds, applause, reactions, bells, vehicle horns, laughter, comedy,
+  alarms, footsteps, impacts, buttons, digital effects, props and more.
+- The three bundled effects are available immediately; choose Install sound
+  library to retrieve the remaining files, or run Install Sound Library.bat.
+  Downloaded audio is cached locally and works offline after installation.
+  Exact byte sizes and Git blob SHA-1 checksums are verified. A failed download
+  is labeled not installed, and the actual installed count is shown.
+- All effects use the recording endpoint selected on the main window.
+  The cue deck mixes through Windows alongside Winamp, and is captured by
+  recording that same endpoint. It does not interrupt Winamp's current track.
+  Select the media/recording device, not the JAWS speech device.
+- The independent sound effect volume slider affects the cue deck only.
+  Control+K stops the current cue. Playing another cue replaces it.
+- For echo on a given sound cue, Add selected to Winamp queue and play it
+  through Winamp. The independent overlay cue deck is dry.
+- Catalog source and per-file credits are in effect_catalog.json. The CC0
+  archives are curated from Kenney (https://kenney.nl/assets), OpenGameArt
+  and Freesound/ SoundMonster. The mirrored file locations and blob hashes
+  were checked using GitHub directory metadata. Original cues were generated
+  with Sound, then separated at quiet gaps and checked for decoding and levels.
+  They have not been aurally auditioned in this environment.
+- See https://github.com/Mcamento8/open-game-sfx-index/blob/main/SOURCES.md
+  and https://github.com/jonjonsson/SoundMonster#full-list-of-sounds.
+  Package includes sound effects only, not music collections.
 
 ## Separate JAWS audio (important)
 
@@ -104,6 +154,9 @@ configured virtual device is another possibility.
 | Ctrl+Right | Quick next file |
 | Ctrl+1 to Ctrl+9 | Play corresponding soundboard slot |
 | Ctrl+M | Mute or unmute |
+| F8 | Toggle Winamp echo |
+| Ctrl+L | Open sound effects library |
+| Ctrl+K | Stop sound effect |
 | F9 | Start recording |
 | F10 | Stop recording |
 | F11 | Pause or resume recording |

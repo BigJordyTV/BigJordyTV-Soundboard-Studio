@@ -8,3 +8,9 @@ dist/
 *.mp3
 *.flac
 settings.json
+dsp/bin/
+package/
+*.obj
+*.lib
+*.exp
+*.dll

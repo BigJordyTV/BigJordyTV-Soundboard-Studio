@@ -10,7 +10,17 @@ from studio_core import (VERSION, APP_DIR, RECORDINGS, AUDIO_EXTENSIONS, Winamp,
                          Recorder, add_paths, move_item, gain, clock, save_queue, load_state,
                          save_state, locate_winamp, list_inputs, export_recording)
 
+from echo_control import EchoControl
+from sound_effects import EffectsPlayer, catalog, installed, install_library
+
 TITLE = "BigJordyTV Soundboard Studio " + VERSION
+ECHO_HELP = """Live echo setup:
+1. Close Winamp. Run Install Echo Plug-in.bat from the program folder. If the DLL is not included, run Build Echo Plug-in.bat first (requires Visual Studio C++ Build Tools).
+2. Reopen Winamp. Press Control+P, navigate to Plug-ins > DSP/Effect, and select BigJordyTV Live Echo.
+3. In Soundboard Studio, press F8 to enable or bypass echo. Adjust Echo strength, Echo delay, and Echo feedback sliders as desired.
+4. The echo is applied to 16-bit PCM in Winamp, including recordings captured from the Winamp output. It does not change JAWS speech. Effects played by the separate cue deck are dry; use Add selected to Winamp queue if you want echo on a cue.
+Only one DSP/Effect plug-in may be active in Winamp at a time. If you stream through a different DSP plug-in, enabling this plug-in may replace that DSP. Existing Windows loopback recordings do not need another DSP."""
+
 ROUTING_HELP = """To keep JAWS out of your recording:
 
 1. Connect two Windows output devices, for example USB headphones and speakers. Keep both available.
@@ -30,6 +40,13 @@ class Studio(wx.Frame):
         self.tracks = [p for p in self.settings.get("tracks", []) if isinstance(p, str)] if isinstance(self.settings.get("tracks"), list) else []
         self.winamp = Winamp()
         self.recorder = Recorder()
+        self.effects_player = EffectsPlayer()
+        self.effects_window = None
+        self.echo = None
+        try:
+            self.echo = EchoControl()
+        except (OSError, AttributeError):
+            pass
         self.devices = []
         self.loaded = None
         self.loaded_handle = None
@@ -69,6 +86,18 @@ class Studio(wx.Frame):
         self.row([("Volume down 5", lambda e: self.step_volume(-5)), ("Volume up 5", lambda e: self.step_volume(5)),
                   ("Fade in", lambda e: self.begin_fade(100)), ("Fade out", lambda e: self.begin_fade(0))])
         self.mute_button = self.row([("Mute Winamp", self.toggle_mute)])[0]
+        self.section("Live echo for Winamp")
+        self.echo_enabled = wx.CheckBox(self.panel, label="Enable live echo", name="Enable live echo")
+        self.echo_enabled.Bind(wx.EVT_CHECKBOX, self.on_echo)
+        self.layout.Add(self.echo_enabled, 0, wx.ALL, 6)
+        self.echo_wet = self.slider("Echo strength percent", 30, self.on_echo)
+        self.echo_delay = self.slider("Echo delay milliseconds", 280, self.on_echo, 50, 1000, 10, 50)
+        self.echo_feedback = self.slider("Echo feedback percent", 35, self.on_echo, 0, 80)
+        self.echo_status = self.readout("Echo status", "Echo bypassed.")
+        self.row([("Echo installation help", self.echo_help), ("Reset echo", self.reset_echo)])
+        self.section("Sound effects")
+        self.effects_status = self.readout("Sound effects status", "Open sound-effects library to install and play cues.")
+        self.row([("Open sound effects library", self.open_effects), ("Stop sound effect", self.stop_effect)])
         self.section("Recording and export")
         self.layout.Add(wx.StaticText(self.panel, label="Recording device (select the Winamp output, not JAWS):"), 0, wx.LEFT | wx.TOP, 6)
         self.device = wx.Choice(self.panel, name="Recording audio output device")
@@ -85,6 +114,7 @@ class Studio(wx.Frame):
         self.refresh_devices()
         self.say("Ready. Press Control+I to add audio files. " + str(len(self.tracks)) + " files in queue.")
         self.update_record_controls()
+        self.on_echo()
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.tick, self.timer)
         self.timer.Start(100)
@@ -111,12 +141,12 @@ class Studio(wx.Frame):
         self.layout.Add(line, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 3)
         return buttons
 
-    def slider(self, label, value, event):
+    def slider(self, label, value, event, minimum=0, maximum=100, step=1, page=10):
         caption = wx.StaticText(self.panel, label=label)
         self.layout.Add(caption, 0, wx.LEFT | wx.TOP, 6)
-        slider = wx.Slider(self.panel, value=value, minValue=0, maxValue=100, style=wx.SL_HORIZONTAL, name=label)
-        slider.SetLineSize(1)
-        slider.SetPageSize(10)
+        slider = wx.Slider(self.panel, value=value, minValue=minimum, maxValue=maximum, style=wx.SL_HORIZONTAL, name=label)
+        slider.SetLineSize(step)
+        slider.SetPageSize(page)
         slider.Bind(wx.EVT_SLIDER, event)
         self.layout.Add(slider, 0, wx.EXPAND | wx.ALL, 6)
         return slider
@@ -145,6 +175,9 @@ class Studio(wx.Frame):
                            ("Quick next file\tCtrl+Right", lambda e: self.skip(1)),
                            ("Mute or unmute\tCtrl+M", self.toggle_mute)] +
                           [(f"Play slot {i}\tCtrl+{i}", lambda e, n=i: self.play_slot(n-1)) for i in range(1,10)]),
+            ("&Effects", [("Toggle Winamp echo\tF8", self.toggle_echo), ("Echo setup help", self.echo_help),
+                           ("Open sound effects library\tCtrl+L", self.open_effects),
+                           ("Stop sound effect\tCtrl+K", self.stop_effect)]),
             ("&Recording", [("Start recording\tF9", self.start_record), ("Stop recording\tF10", self.stop_record),
                             ("Pause or resume recording\tF11", self.pause_record), ("Export recording\tCtrl+E", self.export),
                             ("Choose previous recording", self.choose_recording)]),
@@ -365,6 +398,69 @@ class Studio(wx.Frame):
     def open_mixer(self, event=None):
         self.perform(lambda: os.startfile("ms-settings:apps-volume"))
 
+    def echo_help(self,event=None):
+        self.info(ECHO_HELP)
+
+    def on_echo(self,event=None):
+        if self.echo:
+            self.echo.update(self.echo_enabled.GetValue(),self.echo_wet.GetValue(),
+                             self.echo_delay.GetValue(),self.echo_feedback.GetValue())
+        self.update_echo_status()
+
+    def toggle_echo(self,event=None):
+        self.echo_enabled.SetValue(not self.echo_enabled.GetValue())
+        self.on_echo()
+        self.say(self.echo_status.GetValue())
+
+    def reset_echo(self,event=None):
+        self.echo_enabled.SetValue(False)
+        self.echo_wet.SetValue(30)
+        self.echo_delay.SetValue(280)
+        self.echo_feedback.SetValue(35)
+        self.on_echo()
+        self.say("Echo reset and bypassed.")
+
+    def update_echo_status(self):
+        if not self.echo:
+            message="Echo control unavailable. Check installation."
+        elif not self.echo_enabled.GetValue():
+            message="Echo bypassed."
+        else:
+            code=self.echo.status()
+            message={0:"Echo requested. Select BigJordyTV Live Echo in Winamp DSP/Effect.",1:"Echo enabled; ready for Winamp playback.",
+                     2:"Echo enabled for Winamp PCM.",3:"Echo bypassed for unsupported PCM format.",4:"Echo processing error; audio bypassed."}.get(code,"Echo status unknown.")
+        self.set_readout(self.echo_status,message)
+
+    def open_effects(self,event=None):
+        if not self.effects_window:
+            self.effects_window=SoundLibrary(self)
+        self.effects_window.Show()
+        self.effects_window.Raise()
+        self.effects_window.search.SetFocus()
+
+    def stop_effect(self,event=None):
+        self.effects_player.stop()
+        self.set_readout(self.effects_status,"Sound effect stopped.")
+
+    def play_effect(self,entry):
+        i=self.device.GetSelection()
+        if not 0<=i<len(self.devices):
+            return self.report("Select the Winamp recording device first.")
+        path=installed(entry)
+        if not path:
+            return self.report("This effect is not installed. Use Install sound library first.")
+        self.effects_player.play(path,self.devices[i])
+        self.set_readout(self.effects_status,"Playing sound effect: "+entry["name"])
+
+    def add_effect_to_queue(self,entry):
+        path=installed(entry)
+        if not path:
+            return self.report("This effect is not installed.")
+        self.tracks=add_paths(self.tracks,[path])
+        self.populate(len(self.tracks)-1)
+        self.remember()
+        self.say("Added "+entry["name"]+" to Winamp queue. Load the queue when ready.")
+
     def read_status(self, event=None):
         self.status.SetFocus()
         self.status.SetSelection(-1,-1)
@@ -455,6 +551,16 @@ class Studio(wx.Frame):
 
     def tick(self,event):
         while True:
+            try: serial,kind,value=self.effects_player.events.get_nowait()
+            except queue.Empty:break
+            if serial!=self.effects_player.serial:continue
+            if kind=="error":
+                self.set_readout(self.effects_status,"Cue error: "+value)
+                if self.effects_window:self.effects_window.set_status("Cue error: "+value)
+            elif kind=="done" and not self.effects_status.GetValue().startswith("Cue error:"):
+                self.set_readout(self.effects_status,"Sound effect finished.")
+        if self.effects_window:self.effects_window.poll()
+        while True:
             try: kind, value=self.recorder.events.get_nowait()
             except queue.Empty: break
             if kind=="started":
@@ -488,6 +594,7 @@ class Studio(wx.Frame):
             except WinampError as exc: self.fade=None; self.say(str(exc))
         if now-self.last_poll<0.5: return
         self.last_poll=now
+        self.update_echo_status()
         try:
             if not self.winamp.connected():
                 self.set_readout(self.now,"Winamp is not connected.")
@@ -525,9 +632,128 @@ class Studio(wx.Frame):
                 event.Veto()
                 self.info("Stop recording and wait for the WAV or export to finish before closing.")
                 return
+        if self.effects_window and self.effects_window.installing and event.CanVeto():
+            event.Veto()
+            self.info("Wait for sound library installation to finish before closing.")
+            return
+        self.effects_player.stop()
+        if self.effects_window:
+            self.effects_window.Destroy()
+        if self.echo:
+            self.echo.close()
         self.remember()
         self.timer.Stop()
         self.Destroy()
+
+class SoundLibrary(wx.Frame):
+    """Modeless, searchable cue window; native controls and explicit status."""
+    def __init__(self,studio):
+        super().__init__(studio,title="Sound effects library",size=(760,600))
+        self.studio=studio
+        self.entries=catalog()
+        self.filtered=[]
+        self.installing=False
+        self.jobs=queue.Queue()
+        panel=wx.Panel(self)
+        layout=wx.BoxSizer(wx.VERTICAL)
+        layout.Add(wx.StaticText(panel,label="Search sound effects"),0,wx.ALL,5)
+        self.search=wx.TextCtrl(panel,name="Search sound effects")
+        layout.Add(self.search,0,wx.EXPAND|wx.ALL,5)
+        self.search.Bind(wx.EVT_TEXT,self.refresh)
+        layout.Add(wx.StaticText(panel,label="Sound category"),0,wx.ALL,5)
+        self.category=wx.Choice(panel,choices=["All categories"]+sorted({e["category"] for e in self.entries}),name="Sound category")
+        self.category.SetSelection(0)
+        self.category.Bind(wx.EVT_CHOICE,self.refresh)
+        layout.Add(self.category,0,wx.EXPAND|wx.ALL,5)
+        self.list=wx.ListBox(panel,name="Search results: sound effects")
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK,self.play)
+        layout.Add(self.list,1,wx.EXPAND|wx.ALL,5)
+        row=wx.WrapSizer(wx.HORIZONTAL)
+        self.install_button=wx.Button(panel,label="Install sound library")
+        self.install_button.Bind(wx.EVT_BUTTON,self.install)
+        row.Add(self.install_button,0,wx.ALL,3)
+        for label,handler in [("Play selected cue",self.play),("Stop cue",self.studio.stop_effect),("Add selected to Winamp queue",self.add),("Close library",lambda e:self.Hide())]:
+            button=wx.Button(panel,label=label,name=label)
+            button.Bind(wx.EVT_BUTTON,handler)
+            row.Add(button,0,wx.ALL,3)
+        layout.Add(row,0,wx.EXPAND)
+        layout.Add(wx.StaticText(panel,label="Sound effects volume percent"),0,wx.ALL,5)
+        volume=wx.Slider(panel,minValue=0,maxValue=100,value=self.studio.effects_player.volume,name="Sound effects volume percent")
+        volume.SetLineSize(1);volume.SetPageSize(10)
+        volume.Bind(wx.EVT_SLIDER,lambda e:setattr(studio.effects_player,"volume",volume.GetValue()))
+        layout.Add(volume,0,wx.EXPAND|wx.ALL,5)
+        self.status=wx.TextCtrl(panel,style=wx.TE_READONLY,name="Sound library status")
+        layout.Add(self.status,0,wx.EXPAND|wx.ALL,5)
+        panel.SetSizer(layout)
+        self.Bind(wx.EVT_CLOSE,self.on_close)
+        self.Bind(wx.EVT_CHAR_HOOK,self.on_key)
+        self.available={e["sha"] for e in self.entries if installed(e)}
+        self.refresh()
+        self.set_status(f"{len(self.available)} of {len(self.entries)} sounds installed. Select Install sound library to download missing files.")
+        self.CenterOnParent()
+
+    def set_status(self,text):
+        Studio.set_readout(self.status,text)
+
+    def refresh(self,event=None):
+        category=self.category.GetStringSelection()
+        terms=self.search.GetValue().casefold().split()
+        self.filtered=[e for e in self.entries if (category=="All categories" or e["category"]==category) and all(t in (e["name"]+" "+e["category"]).casefold() for t in terms)]
+        self.list.Set([f'{e["name"]} — {e["category"]}'+ ("" if e["sha"] in self.available else " (not installed)") for e in self.filtered])
+        if self.filtered:self.list.SetSelection(0)
+        self.set_status(f"{len(self.filtered)} matching sounds; {len(self.available)} installed in library.")
+
+    def selected(self):
+        i=self.list.GetSelection()
+        if 0<=i<len(self.filtered):return self.filtered[i]
+        self.set_status("Select a sound first.")
+        return None
+
+    def play(self,event=None):
+        e=self.selected()
+        if e:self.studio.play_effect(e);self.set_status(self.studio.effects_status.GetValue())
+
+    def add(self,event=None):
+        e=self.selected()
+        if e:self.studio.add_effect_to_queue(e);self.set_status(self.studio.status.GetValue())
+
+    def on_key(self,event):
+        key=event.GetKeyCode()
+        if key==wx.WXK_ESCAPE:self.Hide()
+        elif key in (wx.WXK_RETURN,wx.WXK_NUMPAD_ENTER) and self.list.HasFocus():self.play()
+        elif event.ControlDown() and key==ord("K"):self.studio.stop_effect()
+        else:event.Skip()
+
+    def install(self,event=None):
+        if self.installing:return
+        if not self.studio.yes(f"Download up to {len(self.entries)} verified sound effects from the CC0 and original-audio catalog into your local sound library? Internet access is required."):return
+        self.installing=True;self.install_button.Disable()
+        self.set_status("Downloading sound effects. You can continue playing existing cues.")
+        def work():
+            try:
+                count,errors=install_library(lambda a,b,c:self.jobs.put(("progress",f"{a} of {b} checked; {c} verified.")))
+                self.jobs.put(("done",(count,errors)))
+            except Exception as exc:self.jobs.put(("error",str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+
+    def poll(self):
+        while True:
+            try:kind,data=self.jobs.get_nowait()
+            except queue.Empty:break
+            if kind=="progress":self.set_status(data)
+            else:
+                self.installing=False;self.install_button.Enable()
+                self.available={e["sha"] for e in self.entries if installed(e)}
+                self.refresh()
+                if kind=="error":self.set_status("Download error: "+data)
+                else:
+                    count,errors=data
+                    self.set_status(f"{len(self.available)} of {len(self.entries)} effects installed."+(f" {len(errors)} not retrieved; retry to fill missing files." if errors else " All catalog sounds verified."))
+                self.studio.set_readout(self.studio.effects_status,self.status.GetValue())
+
+    def on_close(self,event):
+        if event.CanVeto():event.Veto();self.Hide()
+        else:self.Destroy()
 
 def main():
     app=wx.App(False)
