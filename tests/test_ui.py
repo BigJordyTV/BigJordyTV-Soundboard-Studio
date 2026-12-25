@@ -90,6 +90,7 @@ class NativeControlTests(unittest.TestCase):
             "Recording device",
             "Start recording",
             "Recording status",
+            "Reading text",
             "Studio status",
         ]
         self.assertEqual(
@@ -122,6 +123,102 @@ class NativeControlTests(unittest.TestCase):
         with patch.object(ui, "list_inputs", return_value=[self.devices[0]]):
             self.frame.refresh_devices()
         self.assertEqual(self.frame.device.GetSelection(), wx.NOT_FOUND)
+
+    def test_reading_window_long_plain_text_and_focus_return(self):
+        fixture = "\n".join(
+            ["This is a plain text script with unicode café and punctuation."] * 220
+        )
+        self.assertGreater(len(fixture.split()), 1500)
+        self.frame.open_reading()
+        pad = self.frame.reading_window
+        self.assertEqual(pad.text.GetName(), "Reading text")
+        self.assertTrue(pad.text.IsMultiLine())
+        self.assertTrue(pad.text.IsEditable())
+        for button in (pad.count_button, pad.clear_button, pad.back_button):
+            self.assertEqual(button.GetLabel(), button.GetName())
+        pad.text.WriteText(fixture)
+        self.assertEqual(pad.text.GetValue(), fixture)
+        self.assertGreater(pad.text.GetLastPosition(), 12000)
+        with patch.object(wx, "MessageBox", return_value=wx.OK) as dialog:
+            pad.word_count()
+            self.assertIn(f"{len(fixture.split()):,} words", dialog.call_args.args[0])
+        pad.text.SetInsertionPoint(10)
+        self.frame.close_reading()
+        self.assertFalse(pad.IsShown())
+        self.frame.open_reading()
+        self.assertEqual(pad.text.GetValue(), fixture)
+        self.assertEqual(pad.text.GetInsertionPoint(), 10)
+        with patch.object(wx, "MessageBox", return_value=wx.NO):
+            pad.clear_text()
+        self.assertEqual(pad.text.GetValue(), fixture)
+        with patch.object(wx, "MessageBox", return_value=wx.YES):
+            pad.clear_text()
+        self.assertEqual(pad.text.GetValue(), "")
+
+    @unittest.skipUnless(os.environ.get("CI") == "true", "Clipboard test only on dedicated CI")
+    def test_reading_window_native_paste(self):
+        self.frame.open_reading()
+        pad = self.frame.reading_window
+        fixture = "\n".join(["One two three four five six seven eight nine ten."] * 220)
+        self.assertEqual(len(fixture.split()), 2200)
+        if not wx.TheClipboard.Open():
+            self.skipTest("Clipboard unavailable on CI")
+        try:
+            if not wx.TheClipboard.SetData(wx.TextDataObject(fixture)):
+                self.skipTest("Unable to set CI clipboard")
+        finally:
+            wx.TheClipboard.Close()
+        self.assertTrue(pad.text.CanPaste())
+        pad.text.Paste()
+        self.assertEqual(pad.text.GetValue(), fixture)
+
+    def test_reading_window_does_not_steal_text_navigation(self):
+        self.frame.open_reading()
+        pad = self.frame.reading_window
+        event = Mock()
+        event.HasModifiers.return_value = True
+        event.GetKeyCode.return_value = wx.WXK_LEFT
+        pad.on_key(event)
+        event.Skip.assert_called_once()
+        self.winamp.return_value.play_index.assert_not_called()
+        self.winamp.return_value.command.assert_not_called()
+        with patch.object(self.frame, "toggle_play") as toggle:
+            event.HasModifiers.return_value = False
+            event.GetKeyCode.return_value = wx.WXK_F6
+            pad.on_key(event)
+            toggle.assert_called_once()
+
+    def test_stop_cancels_pending_autoplay_and_queue_handle_change(self):
+        self.frame.pending = ui.PendingQueue(["test.wav"], 0, 999999999, 7)
+        self.frame.stop_play()
+        self.assertIsNone(self.frame.pending.play_index)
+        self.winamp.return_value.connected.return_value = True
+        self.winamp.return_value.handle.return_value = 7
+        self.winamp.return_value.count.return_value = 1
+        self.winamp.return_value.status.return_value = (0, 0, -1, -1)
+        self.frame.last_poll = 0
+        self.frame.tick(None)
+        self.assertIsNone(self.frame.pending)
+        self.winamp.return_value.play_index.assert_not_called()
+        self.frame.pending = ui.PendingQueue(["test.wav"], 0, 999999999, 7)
+        self.winamp.return_value.handle.return_value = 8
+        self.frame.last_poll = 0
+        self.frame.tick(None)
+        self.assertIsNone(self.frame.pending)
+        self.winamp.return_value.play_index.assert_not_called()
+
+    def test_mixer_errors_do_not_report_success(self):
+        self.winamp.return_value.connected.return_value = True
+        self.winamp.return_value.volume.side_effect = ui.WinampError("Winamp not responding")
+        with patch.object(self.frame, "report") as report, patch.object(self.frame, "say") as say:
+            self.frame.on_gain()
+            report.assert_called_once()
+            say.assert_not_called()
+            report.reset_mock()
+            self.frame.toggle_mute()
+            report.assert_called_once()
+            self.assertFalse(self.frame.muted)
+            self.assertEqual(self.frame.mute_button.GetLabel(), "Mute Winamp")
 
     def test_sound_library_search_and_labels(self):
         entries = [

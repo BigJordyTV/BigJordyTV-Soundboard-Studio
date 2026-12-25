@@ -1,4 +1,4 @@
-# BigJordyTV Soundboard Studio — version 1.1.1
+# BigJordyTV Soundboard Studio — version 1.1.2
 
 A Windows desktop audio-only studio designed for keyboard control with native
 wxWidgets controls, with JAWS as the primary screen reader and NVDA as an
@@ -143,11 +143,31 @@ configured virtual device is another possibility.
   device fails or drops samples, the app reports that a partial WAV was saved
   if samples were written. Do a test before relying on a live recording.
 
+## Reading text
+
+Press Control+T or choose **Reading text** to open a separate, modeless
+plain-text editing window. The studio continues playing and recording while
+you use it. Paste or type a script using the normal edit commands, including
+Control+V, Control+A, Control+Home/End, arrow keys and Enter for new lines.
+JAWS and NVDA can read the native multi-line edit control; the studio does not
+synthesize speech. The field accepts up to 1,000,000 characters, comfortably
+accommodating 1,500 words and much longer scripts.
+
+- **Word count** or F12 reports the number of whitespace-delimited words.
+- **Clear text** asks for confirmation before clearing.
+- Escape or **Back to studio** returns to the previous main-window control.
+  Reopening the reader keeps the text and editing position until you exit
+  the studio. The contents are not automatically saved or uploaded.
+- F5–F11 retain their playback, echo and recording actions while you read.
+  Standard text editing shortcuts, including Control+Left/Right, remain
+  available in the reading field.
+
 ## Accessibility shortcuts
 
 | Key | Action |
 | --- | --- |
 | Ctrl+I | Import audio files |
+| Ctrl+T | Open Reading text |
 | F5 | Play selected file |
 | F6 | Play or pause |
 | F7 | Stop playback |
@@ -165,7 +185,7 @@ configured virtual device is another possibility.
 | F12 | Focus and read studio status |
 | Ctrl+Shift+S | Save M3U8 playlist |
 
-Version 1.1.1 simplifies visible control labels and matching accessible names.
+Version 1.1.2 retains and extends the simplified visible control labels and matching accessible names.
 Native button, slider, check box, list, and choice roles are not spelled out
 in labels; your screen reader supplies the role and state. Sliders include
 their unit in the name. F12 reads the studio status; moving Echo delay
@@ -192,7 +212,7 @@ also test Winamp playback, every shortcut, per-device routing, record
 pause/resume, export, and screen reader name/value reporting. The
 portable unit tests cannot validate Windows IPC, WASAPI hardware, or JAWS.
 The Windows workflow also runs native wx control smoke tests for labels,
-range, tab order, state, and library search, with audio hardware mocked.
+range, tab order, state, library search and long reading text, with audio hardware mocked.
 Actual JAWS and NVDA announcements, audio routing and playback still require
 a Windows user test.
 

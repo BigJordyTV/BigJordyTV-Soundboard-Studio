@@ -43,8 +43,8 @@ jobs:
           Copy-Item dsp/bin/x86/dsp_jordy_echo.dll package/dsp/bin/x86
           Copy-Item dsp/bin/x64/dsp_jordy_echo.dll package/dsp/bin/x64
           Copy-Item dsp/echo_engine.hpp,dsp/winamp_echo.cpp,dsp/winamp_echo.def package/dsp
-          Compress-Archive -Path package/* -DestinationPath BigJordyTV-Soundboard-Studio-1.1.1-Windows.zip
+          Compress-Archive -Path package/* -DestinationPath BigJordyTV-Soundboard-Studio-1.1.2-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: BigJordyTV-Soundboard-Studio-1.1.1-Windows
-          path: BigJordyTV-Soundboard-Studio-1.1.1-Windows.zip
+          name: BigJordyTV-Soundboard-Studio-1.1.2-Windows
+          path: BigJordyTV-Soundboard-Studio-1.1.2-Windows.zip

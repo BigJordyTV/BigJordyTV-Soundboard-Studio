@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-title BigJordyTV Soundboard Studio 1.1.1
+title BigJordyTV Soundboard Studio 1.1.2
 if not exist ".venv\Scripts\python.exe" (
   echo Run Install Soundboard Studio.bat first.
   pause

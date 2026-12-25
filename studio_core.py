@@ -1,6 +1,7 @@
 """Audio studio core. Winamp control is Windows-only; utilities are portable."""
 
 from __future__ import annotations
+from dataclasses import dataclass
 import ctypes as C
 from ctypes import wintypes as W
 import json
@@ -15,7 +16,7 @@ import time
 import uuid
 import wave
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 AUDIO_EXTENSIONS = {
     ".mp3",
     ".wav",
@@ -103,6 +104,16 @@ def load_state(path=SETTINGS):
 
 def save_state(data, path=SETTINGS):
     atomic_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+@dataclass
+class PendingQueue:
+    """Track an asynchronous Winamp queue load and its optional autoplay."""
+
+    tracks: list[str]
+    play_index: int | None
+    deadline: float
+    handle: int
 
 
 class WinampError(RuntimeError):
@@ -281,9 +292,14 @@ class Recorder:
     def active(self):
         return self.thread is not None and self.thread.is_alive()
 
+    @property
+    def busy(self):
+        # A completed worker may still have a result waiting for the UI.
+        return self.active or not self.events.empty()
+
     def start(self, device):
-        if self.active:
-            raise RuntimeError("A recording is already active.")
+        if self.busy:
+            raise RuntimeError("A recording is active or its result is still being finalized.")
         RECORDINGS.mkdir(parents=True, exist_ok=True)
         self.path = RECORDINGS / (
             time.strftime("%Y-%m-%d_%H-%M-%S") + "_" + uuid.uuid4().hex[:8] + ".wav"

@@ -166,6 +166,7 @@ class EffectsPlayer:
         self.volume = 65
         self.events = queue.Queue()
         self.serial = 0
+        self.play_lock = threading.Lock()
 
     @property
     def active(self):
@@ -175,24 +176,27 @@ class EffectsPlayer:
         self.cancel.set()
 
     def play(self, path, device):
-        prior = self.thread
         self.stop()
         self.cancel = threading.Event()
         self.serial += 1
         serial = self.serial
         token = self.cancel
         self.thread = threading.Thread(
-            target=self._play, args=(str(path), dict(device), token, prior, serial), daemon=True
+            target=self._play, args=(str(path), dict(device), token, serial), daemon=True
         )
         self.thread.start()
 
-    def _play(self, path, recording, token, prior, serial):
+    def _play(self, path, recording, token, serial):
         p = stream = None
+        acquired = False
         try:
-            if prior and prior.is_alive():
-                prior.join(2)
-                if prior.is_alive():
-                    raise RuntimeError("Previous cue is still stopping. Try again.")
+            if token.is_set():
+                return
+            # Every actual output stream is serialized, including rapid cue
+            # replacement while an earlier audio driver is still stopping.
+            acquired = self.play_lock.acquire(timeout=2)
+            if not acquired:
+                raise RuntimeError("Previous cue is still stopping. Try again.")
             if token.is_set():
                 return
             import pyaudiowpatch as pa
@@ -242,6 +246,8 @@ class EffectsPlayer:
                     p.terminate()
                 except Exception:
                     pass
+            if acquired:
+                self.play_lock.release()
             self.events.put((serial, "done", None))
 
 
@@ -267,4 +273,4 @@ if __name__ == "__main__":
                 + "; first example: "
                 + failed[0]
             )
-        raise SystemExit(0 if count >= 500 else 1)
+        raise SystemExit(0 if count == len(catalog()) and not failed else 1)

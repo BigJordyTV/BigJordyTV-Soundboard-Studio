@@ -13,6 +13,7 @@ from studio_core import (
     AUDIO_EXTENSIONS,
     Winamp,
     WinampError,
+    PendingQueue,
     Recorder,
     add_paths,
     move_item,
@@ -114,6 +115,8 @@ class Studio(wx.Frame):
         self.current_effect_name = None
         self.effect_stopped = False
         self.library_return_focus = None
+        self.reading_window = None
+        self.reading_return_focus = None
         self.echo = None
         try:
             self.echo = EchoControl()
@@ -132,6 +135,7 @@ class Studio(wx.Frame):
         self.exporting = False
         self.results = queue.Queue()
         self.last_poll = 0
+        self.now_track_status = None
         self.last_seek = 0
         self.panel = wx.ScrolledWindow(self, style=wx.TAB_TRAVERSAL | wx.VSCROLL)
         self.panel.SetScrollRate(0, 12)
@@ -227,6 +231,8 @@ class Studio(wx.Frame):
             ]
         )
         self.rec_status = self.readout("Recording status", "Ready. No recording active.")
+        self.section("Reading")
+        self.reading_button = self.row([("Reading text", self.open_reading)])[0]
         self.status = self.readout("Studio status", "Press Control+I to add audio files.")
         self.populate()
         self.refresh_devices()
@@ -297,6 +303,7 @@ class Studio(wx.Frame):
                     ("Add audio files\tCtrl+I", self.import_files),
                     ("Save playlist\tCtrl+Shift+S", self.save_playlist),
                     ("Recordings folder", self.open_recordings),
+                    ("Reading text\tCtrl+T", self.open_reading),
                     ("Exit\tAlt+F4", lambda e: self.Close()),
                 ],
             ),
@@ -455,7 +462,9 @@ class Studio(wx.Frame):
         if self.winamp.connected():
             self.say("Winamp is already open.")
             return
-        path = self.settings.get("winamp") or locate_winamp()
+        path = self.settings.get("winamp")
+        if not isinstance(path, str) or not Path(path).is_file():
+            path = locate_winamp()
         if not path or not Path(path).is_file():
             with wx.FileDialog(
                 self,
@@ -478,6 +487,9 @@ class Studio(wx.Frame):
 
     def load_queue(self, event=None, play_index=None):
         if self.pending:
+            if play_index is not None and self.pending.tracks == self.tracks:
+                self.pending.play_index = play_index
+                return self.say("Selected file will play when the queue finishes loading.")
             return self.say("Winamp is loading the queue.")
         if not self.tracks:
             return self.say("Add files with Control+I first.")
@@ -488,8 +500,9 @@ class Studio(wx.Frame):
                 return
             snapshot = list(self.tracks)
             self.loaded = self.loaded_handle = None
+            handle = self.winamp.handle()
             self.winamp.replace_queue(snapshot)
-            self.pending = (snapshot, play_index, time.monotonic() + 8)
+            self.pending = PendingQueue(snapshot, play_index, time.monotonic() + 8, handle)
             self.say("Loading queue into Winamp…")
         except (WinampError, OSError, ValueError) as exc:
             self.report(exc)
@@ -526,6 +539,9 @@ class Studio(wx.Frame):
             self.report(exc)
 
     def toggle_play(self, event=None):
+        if self.pending:
+            return self.say("Wait for the Winamp queue to finish loading.")
+
         def act():
             if self.winamp.ipc(104) in (1, 3):
                 self.winamp.command(40046)
@@ -538,9 +554,15 @@ class Studio(wx.Frame):
         self.perform(act)
 
     def stop_play(self, event=None):
+        # A queued autoplay request must not restart audio after Stop.
+        if self.pending:
+            self.pending.play_index = None
         self.perform(lambda: self.winamp.command(40047), "Playback stopped.")
 
     def skip(self, delta):
+        if self.pending:
+            return self.say("Wait for the Winamp queue to finish loading.")
+
         def act():
             count = self.winamp.count()
             cur = self.winamp.ipc(125)
@@ -574,21 +596,31 @@ class Studio(wx.Frame):
 
     def on_gain(self, event=None):
         self.fade = None
+        status = f"Volume {self.volume.GetValue()} percent; fader {self.fader.GetValue()} percent."
         if self.winamp.connected():
-            self.perform(self.apply_gain)
-        self.say(f"Volume {self.volume.GetValue()} percent; fader {self.fader.GetValue()} percent.")
+            self.perform(self.apply_gain, status)
+        else:
+            self.say(status + " Open Winamp to apply.")
 
     def step_volume(self, step):
         self.volume.SetValue(max(0, min(100, self.volume.GetValue() + step)))
         self.on_gain()
 
     def toggle_mute(self, event=None):
-        self.muted = not self.muted
-        label = "Unmute Winamp" if self.muted else "Mute Winamp"
-        rename_button(self.mute_button, label)
+        requested = not self.muted
         if self.winamp.connected():
-            self.perform(self.apply_gain)
-        self.say("Winamp muted." if self.muted else "Winamp unmuted.")
+            try:
+                self.winamp.volume(gain(self.volume.GetValue(), self.fader.GetValue(), requested))
+            except (WinampError, OSError, ValueError) as exc:
+                self.report(exc)
+                return
+            status = "Winamp muted." if requested else "Winamp unmuted."
+        else:
+            status = "Winamp will start muted." if requested else "Winamp mute off."
+        self.muted = requested
+        label = "Unmute Winamp" if requested else "Mute Winamp"
+        rename_button(self.mute_button, label)
+        self.say(status)
 
     def begin_fade(self, end):
         if not self.winamp.connected():
@@ -599,8 +631,8 @@ class Studio(wx.Frame):
         self.say("Fading in over three seconds." if end else "Fading out over three seconds.")
 
     def refresh_devices(self, event=None):
-        if self.recorder.active:
-            return self.say("Stop recording before refreshing devices.")
+        if self.recorder.busy:
+            return self.say("Wait for recording to finish before refreshing devices.")
         previous = self.settings.get("device")
         if 0 <= self.device.GetSelection() < len(self.devices):
             previous = self.devices[self.device.GetSelection()]["name"]
@@ -625,6 +657,8 @@ class Studio(wx.Frame):
         self.remember()
         index = self.device.GetSelection()
         if 0 <= index < len(self.devices):
+            if self.effects_player.active:
+                self.stop_effect()
             self.say("Recording device: " + self.devices[index]["name"])
 
     def routing_help(self, event=None):
@@ -755,13 +789,35 @@ class Studio(wx.Frame):
             self.effects_window.set_status(self.status.GetValue())
         return True
 
+    def open_reading(self, event=None):
+        if not self.reading_window or not self.reading_window.IsShown():
+            focus = wx.Window.FindFocus()
+            self.reading_return_focus = (
+                focus if focus and focus.GetParent() == self.panel else self.reading_button
+            )
+        if not self.reading_window:
+            self.reading_window = ReadingWindow(self)
+        self.reading_window.Show()
+        self.reading_window.Raise()
+        self.reading_window.text.SetFocus()
+
+    def close_reading(self, event=None):
+        if self.reading_window:
+            self.reading_window.Hide()
+        self.Raise()
+        target = self.reading_return_focus
+        if target and target.IsEnabled() and target.IsShown():
+            target.SetFocus()
+        else:
+            self.reading_button.SetFocus()
+
     def read_status(self, event=None):
         self.status.SetFocus()
         self.status.SetSelection(-1, -1)
 
     def start_record(self, event=None):
-        if self.recorder.active:
-            return self.say("Recording already active.")
+        if self.recorder.busy:
+            return self.say("Recording is active or still finalizing.")
         i = self.device.GetSelection()
         if not 0 <= i < len(self.devices):
             return self.report("Select a recording device. Refresh the list if needed.")
@@ -805,8 +861,9 @@ class Studio(wx.Frame):
 
     def update_record_controls(self):
         active = self.recorder.active
+        busy = self.recorder.busy
         stopping = self.recorder.stop_event.is_set()
-        set_enabled(self.record_button, not active)
+        set_enabled(self.record_button, not busy)
         set_enabled(self.pause_button, active and self.recorder.ready.is_set() and not stopping)
         set_enabled(self.stop_button, active and not stopping)
         label = (
@@ -815,19 +872,24 @@ class Studio(wx.Frame):
             else "Pause recording"
         )
         rename_button(self.pause_button, label)
-        set_enabled(self.device, not active)
+        set_enabled(self.device, not busy)
         set_enabled(
             self.export_button,
-            not active
+            not busy
             and not self.exporting
             and bool(self.last_recording)
             and Path(self.last_recording).is_file(),
         )
 
     def choose_recording(self, event=None):
-        if self.recorder.active:
-            return self.say("Stop recording before choosing another.")
-        RECORDINGS.mkdir(parents=True, exist_ok=True)
+        if self.recorder.busy:
+            return self.say("Wait for recording to finish before choosing another.")
+        if self.exporting:
+            return self.say("Wait for export to finish.")
+        try:
+            RECORDINGS.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return self.report(exc)
         with wx.FileDialog(
             self,
             "Choose WAV master",
@@ -850,8 +912,8 @@ class Studio(wx.Frame):
         self.perform(act)
 
     def export(self, event=None):
-        if self.recorder.active:
-            return self.say("Stop recording first.")
+        if self.recorder.busy:
+            return self.say("Wait for recording to finish before exporting.")
         if self.exporting:
             return self.say("An export is already running.")
         if not self.last_recording or not Path(self.last_recording).is_file():
@@ -964,22 +1026,28 @@ class Studio(wx.Frame):
         self.update_echo_status()
         try:
             if not self.winamp.connected():
+                self.now_track_status = None
                 self.set_readout(self.now, "Winamp is not connected.")
                 set_enabled(self.seek, False)
                 self.loaded = self.loaded_handle = None
                 self.pending = None
                 return
             if self.pending:
-                snapshot, index, deadline = self.pending
-                if self.winamp.count() == len(snapshot):
-                    self.loaded = snapshot
-                    self.loaded_handle = self.winamp.handle()
+                pending = self.pending
+                if pending.handle != self.winamp.handle():
+                    self.pending = None
+                    self.loaded = self.loaded_handle = None
+                    self.say("Winamp changed while loading. Load the queue again.")
+                    return
+                if self.winamp.count() == len(pending.tracks):
+                    self.loaded = pending.tracks
+                    self.loaded_handle = pending.handle
                     self.pending = None
                     self.apply_gain()
-                    if index is not None:
-                        self.winamp.play_index(index)
-                    self.say("Winamp queue loaded: " + str(len(snapshot)) + " files.")
-                elif now > deadline:
+                    if pending.play_index is not None:
+                        self.winamp.play_index(pending.play_index)
+                    self.say("Winamp queue loaded: " + str(len(pending.tracks)) + " files.")
+                elif now > pending.deadline:
                     self.pending = None
                     self.say(
                         "Winamp did not load the expected queue. Check the playlist in Winamp and try again."
@@ -997,12 +1065,13 @@ class Studio(wx.Frame):
             track_status = (
                 f"{'Playing' if state == 1 else 'Paused' if state == 3 else 'Stopped'}: {title}"
             )
-            if not self.now.HasFocus() or self.now.GetValue().split(" — ", 1)[0] != track_status:
+            if not self.now.HasFocus() or self.now_track_status != track_status:
                 self.set_readout(
                     self.now,
                     track_status
                     + (f" — {clock(pos)} of {clock(length)}" if length > 0 and pos >= 0 else ""),
                 )
+                self.now_track_status = track_status
             set_enabled(self.seek, length > 0 and pos >= 0)
             if (
                 now - self.last_seek > 1
@@ -1015,11 +1084,12 @@ class Studio(wx.Frame):
                 if position != self.seek.GetValue():
                     self.seek.SetValue(position)
         except WinampError as exc:
+            self.now_track_status = None
             self.set_readout(self.now, str(exc))
             set_enabled(self.seek, False)
 
     def on_close(self, event):
-        if self.recorder.active or self.exporting:
+        if self.recorder.busy or self.exporting:
             if event.CanVeto():
                 event.Veto()
                 self.info("Stop recording and wait for the WAV or export to finish before closing.")
@@ -1028,14 +1098,109 @@ class Studio(wx.Frame):
             event.Veto()
             self.info("Wait for sound library installation to finish before closing.")
             return
+        if (
+            self.reading_window
+            and self.reading_window.text.GetValue()
+            and event.CanVeto()
+            and not self.yes(
+                "Exit and discard the reading text? Copy it elsewhere first if you want to keep it."
+            )
+        ):
+            event.Veto()
+            return
         self.effects_player.stop()
         if self.effects_window:
             self.effects_window.Destroy()
+        if self.reading_window:
+            self.reading_window.Destroy()
         if self.echo:
             self.echo.close()
         self.remember()
         self.timer.Stop()
         self.Destroy()
+
+
+class ReadingWindow(wx.Frame):
+    """A modeless plain-text area; the screen reader handles speech and navigation."""
+
+    MAX_CHARACTERS = 1_000_000
+
+    def __init__(self, studio):
+        super().__init__(studio, title="Reading text", size=(800, 600))
+        self.studio = studio
+        panel = wx.Panel(self)
+        layout = wx.BoxSizer(wx.VERTICAL)
+        self.text = make_labelled(
+            panel,
+            layout,
+            "Reading text",
+            lambda **kw: wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_WORDWRAP, **kw),
+            proportion=1,
+        )
+        self.text.SetMaxLength(self.MAX_CHARACTERS)
+        row = wx.WrapSizer(wx.HORIZONTAL)
+        self.count_button = make_button(panel, "Word count", self.word_count)
+        self.clear_button = make_button(panel, "Clear text", self.clear_text)
+        self.back_button = make_button(panel, "Back to studio", self.studio.close_reading)
+        for button in (self.count_button, self.clear_button, self.back_button):
+            row.Add(button, 0, wx.ALL, 3)
+        layout.Add(row, 0, wx.EXPAND | wx.ALL, 3)
+        panel.SetSizer(layout)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_CHAR_HOOK, self.on_key)
+        self.CenterOnParent()
+
+    def word_count(self, event=None):
+        count = len(self.text.GetValue().split())
+        wx.MessageBox(
+            f"{count:,} {'word' if count == 1 else 'words'}.",
+            "Word count",
+            wx.OK | wx.ICON_INFORMATION,
+            self,
+        )
+
+    def clear_text(self, event=None):
+        if (
+            self.text.GetValue()
+            and wx.MessageBox(
+                "Clear the reading text?",
+                "Clear text",
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+                self,
+            )
+            == wx.YES
+        ):
+            self.text.Clear()
+        self.text.SetFocus()
+
+    def on_key(self, event):
+        # In particular, never intercept Ctrl+V, Ctrl+Left/Right, Home/End or Enter.
+        if event.HasModifiers():
+            event.Skip()
+            return
+        actions = {
+            wx.WXK_ESCAPE: self.studio.close_reading,
+            wx.WXK_F5: self.studio.play_selected,
+            wx.WXK_F6: self.studio.toggle_play,
+            wx.WXK_F7: self.studio.stop_play,
+            wx.WXK_F8: self.studio.toggle_echo,
+            wx.WXK_F9: self.studio.start_record,
+            wx.WXK_F10: self.studio.stop_record,
+            wx.WXK_F11: self.studio.pause_record,
+            wx.WXK_F12: self.word_count,
+        }
+        action = actions.get(event.GetKeyCode())
+        if action:
+            action()
+        else:
+            event.Skip()
+
+    def on_close(self, event):
+        if event.CanVeto():
+            event.Veto()
+            self.studio.close_reading()
+        else:
+            self.Destroy()
 
 
 class SoundLibrary(wx.Frame):

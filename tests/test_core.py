@@ -14,6 +14,16 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(c.matching_device_index(devices, "Disconnected output"), -1)
         self.assertEqual(c.matching_device_index(devices + [devices[1]], "Winamp speakers"), -1)
 
+    def test_recorder_busy_until_completion_is_consumed(self):
+        recorder = c.Recorder()
+        self.assertFalse(recorder.busy)
+        recorder.events.put(("finished", "test.wav"))
+        self.assertTrue(recorder.busy)
+        with self.assertRaises(RuntimeError):
+            recorder.start({"index": 1})
+        recorder.events.get_nowait()
+        self.assertFalse(recorder.busy)
+
     def test_gain(self):
         self.assertEqual(c.gain(100, 100), 255)
         self.assertEqual(c.gain(80, 50), 102)

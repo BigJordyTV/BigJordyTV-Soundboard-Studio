@@ -44,6 +44,17 @@ class EffectsTests(unittest.TestCase):
             path.write_bytes(sample)
             self.assertTrue(s.valid_local(entry, path))
 
+    def test_rapid_cue_never_opens_another_stream_while_lock_is_held(self):
+        player = s.EffectsPlayer()
+        player.play_lock = Mock()
+        player.play_lock.acquire.return_value = False
+        player._play("test.ogg", {"index": 1}, player.cancel, 1)
+        serial, kind, message = player.events.get_nowait()
+        self.assertEqual((serial, kind), (1, "error"))
+        self.assertIn("still stopping", message)
+        self.assertEqual(player.events.get_nowait(), (1, "done", None))
+        player.play_lock.release.assert_not_called()
+
     def test_echo_settings(self):
         word = pack_settings(True, 30, 280, 35)
         self.assertEqual(word & 1, 1)
