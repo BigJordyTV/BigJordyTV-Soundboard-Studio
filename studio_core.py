@@ -1,4 +1,5 @@
 """Audio studio core. Winamp control is Windows-only; utilities are portable."""
+
 from __future__ import annotations
 import ctypes as C
 from ctypes import wintypes as W
@@ -14,28 +15,45 @@ import time
 import uuid
 import wave
 
-VERSION = "1.1.0"
-AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif", ".mp2"}
+VERSION = "1.1.1"
+AUDIO_EXTENSIONS = {
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".opus",
+    ".m4a",
+    ".aac",
+    ".wma",
+    ".aiff",
+    ".aif",
+    ".mp2",
+}
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BigJordyTV Soundboard Studio"
 RECORDINGS = APP_DIR / "Recordings"
 SETTINGS = APP_DIR / "settings.json"
 
+
 def clamp(value, low=0, high=100):
     return max(low, min(high, value))
 
+
 def gain(volume, fader, muted=False):
     return 0 if muted else round(255 * clamp(volume) * clamp(fader) / 10000)
+
 
 def seek_ms(percent, duration):
     if duration <= 0:
         raise ValueError("This track has no known duration.")
     return round(clamp(percent) * duration / 100)
 
+
 def clock(ms):
     seconds = max(0, int(ms) // 1000)
     h, rest = divmod(seconds, 3600)
     m, s = divmod(rest, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
 
 def add_paths(current, paths):
     """Preserve order and permit intentionally repeated clips."""
@@ -46,6 +64,7 @@ def add_paths(current, paths):
             result.append(str(path))
     return result
 
+
 def move_item(items, index, direction):
     result = list(items)
     target = index + direction
@@ -53,6 +72,7 @@ def move_item(items, index, direction):
         result[index], result[target] = result[target], result[index]
         return result, target
     return result, index
+
 
 def atomic_text(path, value):
     path = Path(path)
@@ -66,37 +86,53 @@ def atomic_text(path, value):
         if os.path.exists(temp):
             os.unlink(temp)
 
+
 def save_queue(path, tracks):
     atomic_text(path, "#EXTM3U\n" + "\n".join(tracks) + "\n")
+
 
 def load_state(path=SETTINGS):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        if not isinstance(data, dict): return {}
+        if not isinstance(data, dict):
+            return {}
         return data
     except (OSError, ValueError):
         return {}
 
+
 def save_state(data, path=SETTINGS):
     atomic_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+
 
 class WinampError(RuntimeError):
     pass
 
+
 class CopyData(C.Structure):
     _fields_ = [("dwData", C.c_size_t), ("cbData", W.DWORD), ("lpData", C.c_void_p)]
+
 
 class Winamp:
     WM_IPC = 0x0400
     WM_COMMAND = 0x0111
     WM_COPYDATA = 0x004A
+
     def __init__(self):
         if os.name != "nt":
             raise WinampError("Winamp control is available on Windows only.")
         self.user = C.WinDLL("user32", use_last_error=True)
         self.user.FindWindowW.argtypes = [W.LPCWSTR, W.LPCWSTR]
         self.user.FindWindowW.restype = W.HWND
-        self.user.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t, W.UINT, W.UINT, C.POINTER(C.c_size_t)]
+        self.user.SendMessageTimeoutW.argtypes = [
+            W.HWND,
+            W.UINT,
+            C.c_size_t,
+            C.c_ssize_t,
+            W.UINT,
+            W.UINT,
+            C.POINTER(C.c_size_t),
+        ]
         self.user.SendMessageTimeoutW.restype = C.c_ssize_t
 
     def handle(self):
@@ -111,7 +147,9 @@ class Winamp:
             raise WinampError("Open Winamp first, then try again.")
         result = C.c_size_t()
         if not self.user.SendMessageTimeoutW(handle, msg, wparam, lparam, 2, 500, C.byref(result)):
-            raise WinampError("Winamp did not respond. Open it at the same permission level as this studio.")
+            raise WinampError(
+                "Winamp did not respond. Open it at the same permission level as this studio."
+            )
         return C.c_ssize_t(result.value).value
 
     def ipc(self, command, value=0):
@@ -167,24 +205,50 @@ class Winamp:
         if result < 0:
             raise WinampError("Winamp cannot seek in this track.")
 
+
 def locate_winamp():
     candidates = []
-    for root in (os.getenv("ProgramFiles(x86)"), os.getenv("ProgramFiles"), os.getenv("LOCALAPPDATA")):
+    for root in (
+        os.getenv("ProgramFiles(x86)"),
+        os.getenv("ProgramFiles"),
+        os.getenv("LOCALAPPDATA"),
+    ):
         if root:
-            candidates.extend([Path(root) / "Winamp" / "winamp.exe", Path(root) / "Programs" / "Winamp" / "winamp.exe"])
+            candidates.extend(
+                [
+                    Path(root) / "Winamp" / "winamp.exe",
+                    Path(root) / "Programs" / "Winamp" / "winamp.exe",
+                ]
+            )
     if os.name == "nt":
         import winreg
+
         for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
             for access in (0, winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
                 try:
-                    with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\winamp.exe", 0, winreg.KEY_READ | access) as key:
+                    with winreg.OpenKey(
+                        hive,
+                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\winamp.exe",
+                        0,
+                        winreg.KEY_READ | access,
+                    ) as key:
                         candidates.insert(0, Path(winreg.QueryValue(key, None).strip('"')))
                 except OSError:
                     pass
     return next((str(p) for p in candidates if p.is_file()), None)
 
+
+def matching_device_index(devices, name):
+    """Restore only an unambiguous, previously selected endpoint."""
+    if not name:
+        return -1
+    matches = [i for i, device in enumerate(devices) if device["name"] == name]
+    return matches[0] if len(matches) == 1 else -1
+
+
 def list_inputs():
     import pyaudiowpatch as pa
+
     with pa.PyAudio() as p:
         devices = [dict(d) for d in p.get_loopback_device_info_generator()]
         try:
@@ -194,12 +258,14 @@ def list_inputs():
             pass
         return devices
 
+
 class Recorder:
     """Capture a selected WASAPI loopback endpoint to a local PCM WAV.
 
     Callback never blocks on disk IO. A bounded buffer prevents runaway memory.
     All actual recording begins only after the explicit Start action.
     """
+
     def __init__(self):
         self.thread = None
         self.stop_event = threading.Event()
@@ -219,7 +285,9 @@ class Recorder:
         if self.active:
             raise RuntimeError("A recording is already active.")
         RECORDINGS.mkdir(parents=True, exist_ok=True)
-        self.path = RECORDINGS / (time.strftime("%Y-%m-%d_%H-%M-%S") + "_" + uuid.uuid4().hex[:8] + ".wav")
+        self.path = RECORDINGS / (
+            time.strftime("%Y-%m-%d_%H-%M-%S") + "_" + uuid.uuid4().hex[:8] + ".wav"
+        )
         self.stop_event.clear()
         self.ready.clear()
         self.pause_event.clear()
@@ -238,16 +306,20 @@ class Recorder:
         overflow = threading.Event()
         try:
             import pyaudiowpatch as pa
+
             p = pa.PyAudio()
             actual = p.get_device_info_by_index(int(device["index"]))
             if not actual.get("isLoopbackDevice") or actual["name"] != device["name"]:
-                raise RuntimeError("Audio devices changed. Refresh recording devices and try again.")
+                raise RuntimeError(
+                    "Audio devices changed. Refresh recording devices and try again."
+                )
             channels = int(actual["maxInputChannels"])
             self.rate = int(actual["defaultSampleRate"])
             writer = wave.open(str(self.path), "wb")
             writer.setnchannels(channels)
             writer.setsampwidth(2)
             writer.setframerate(self.rate)
+
             def callback(data, frame_count, time_info, status):
                 if self.stop_event.is_set():
                     return (None, pa.paComplete)
@@ -259,9 +331,17 @@ class Recorder:
                     except queue.Full:
                         overflow.set()
                 return (None, pa.paContinue)
-            stream = p.open(format=pa.paInt16, channels=channels, rate=self.rate,
-                            input=True, input_device_index=int(actual["index"]),
-                            frames_per_buffer=1024, stream_callback=callback, start=False)
+
+            stream = p.open(
+                format=pa.paInt16,
+                channels=channels,
+                rate=self.rate,
+                input=True,
+                input_device_index=int(actual["index"]),
+                frames_per_buffer=1024,
+                stream_callback=callback,
+                start=False,
+            )
             stream.start_stream()
             self.ready.set()
             self.events.put(("started", str(self.path)))
@@ -275,7 +355,9 @@ class Recorder:
                 writer.writeframesraw(block)
                 self.frames += len(block) // (2 * channels)
                 if overflow.is_set():
-                    raise RuntimeError("Audio capture reported dropped samples; a partial recording will be saved.")
+                    raise RuntimeError(
+                        "Audio capture reported dropped samples; a partial recording will be saved."
+                    )
         except Exception as exc:
             self.error = str(exc)
         finally:
@@ -304,16 +386,21 @@ class Recorder:
                 except Exception as exc:
                     self.error = self.error or str(exc)
             if not self.frames:
-                self.error = self.error or "No audio samples were captured. Play audio on the selected device and try again."
+                self.error = (
+                    self.error
+                    or "No audio samples were captured. Play audio on the selected device and try again."
+                )
                 try:
                     self.path.unlink(missing_ok=True)
                 except OSError:
                     pass
             self.events.put(("finished", str(self.path) if self.frames else None))
 
+
 def ffmpeg_executable():
     local = Path(__file__).resolve().parent / "ffmpeg.exe"
     return str(local) if local.is_file() else shutil.which("ffmpeg")
+
 
 def export_recording(source, target, ffmpeg=None):
     """Export atomically, leaving the master WAV untouched if anything fails."""
@@ -334,13 +421,36 @@ def export_recording(source, target, ffmpeg=None):
         else:
             executable = ffmpeg or ffmpeg_executable()
             if not executable:
-                raise RuntimeError("FFmpeg is required for MP3 or FLAC export. WAV export needs no FFmpeg.")
-            options = ["-codec:a", "libmp3lame", "-b:a", "192k"] if target.suffix.lower() == ".mp3" else ["-codec:a", "flac"]
-            result = subprocess.run([executable, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(source), *options, str(temp)],
-                                    capture_output=True, text=True, check=False,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                raise RuntimeError(
+                    "FFmpeg is required for MP3 or FLAC export. WAV export needs no FFmpeg."
+                )
+            options = (
+                ["-codec:a", "libmp3lame", "-b:a", "192k"]
+                if target.suffix.lower() == ".mp3"
+                else ["-codec:a", "flac"]
+            )
+            result = subprocess.run(
+                [
+                    executable,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-i",
+                    str(source),
+                    *options,
+                    str(temp),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             if result.returncode or not temp.stat().st_size:
-                raise RuntimeError("Export failed: " + (result.stderr.strip() or "FFmpeg returned no output."))
+                raise RuntimeError(
+                    "Export failed: " + (result.stderr.strip() or "FFmpeg returned no output.")
+                )
         os.replace(temp, target)
     finally:
         temp.unlink(missing_ok=True)

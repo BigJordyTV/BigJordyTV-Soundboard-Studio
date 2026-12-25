@@ -8,6 +8,7 @@ on:
       - '*.py'
       - '*.bat'
       - 'effect_catalog.json'
+      - 'requirements.txt'
       - '.github/workflows/windows-echo.yml'
   workflow_dispatch:
 permissions:
@@ -20,7 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Portable tests
+      - name: Install Windows dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Core and native accessibility tests
         run: python -m unittest discover -s tests -v
       - name: Build 32-bit DSP
         shell: cmd
@@ -40,8 +43,8 @@ jobs:
           Copy-Item dsp/bin/x86/dsp_jordy_echo.dll package/dsp/bin/x86
           Copy-Item dsp/bin/x64/dsp_jordy_echo.dll package/dsp/bin/x64
           Copy-Item dsp/echo_engine.hpp,dsp/winamp_echo.cpp,dsp/winamp_echo.def package/dsp
-          Compress-Archive -Path package/* -DestinationPath BigJordyTV-Soundboard-Studio-1.1.0-Windows.zip
+          Compress-Archive -Path package/* -DestinationPath BigJordyTV-Soundboard-Studio-1.1.1-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: BigJordyTV-Soundboard-Studio-1.1.0-Windows
-          path: BigJordyTV-Soundboard-Studio-1.1.0-Windows.zip
+          name: BigJordyTV-Soundboard-Studio-1.1.1-Windows
+          path: BigJordyTV-Soundboard-Studio-1.1.1-Windows.zip
